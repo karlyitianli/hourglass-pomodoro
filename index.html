@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hourglass Pomodoro</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: Georgia, 'Times New Roman', serif;
+    background: radial-gradient(1200px 800px at 50% 30%, #3a2417 0%, #241610 45%, #140c07 100%);
+    color: #f3e2c7;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; overflow: hidden;
+    user-select: none; -webkit-user-select: none;
+  }
+  header { text-align: center; padding: 22px 16px 0; z-index: 2; }
+  h1 { font-size: 20px; font-weight: normal; letter-spacing: 4px; text-transform: uppercase; color: #d9b98a; }
+  /* Countdown ABOVE the glass */
+  #countdown {
+    font-family: 'Courier New', monospace;
+    font-size: clamp(52px, 10vw, 84px);
+    font-weight: bold; line-height: 1.05; color: #ffe9bd;
+    text-shadow: 0 2px 24px rgba(255, 190, 90, .35);
+    margin-top: 6px; font-variant-numeric: tabular-nums;
+  }
+  #status { font-size: 15px; letter-spacing: 2px; text-transform: uppercase; color: #bfa071; min-height: 20px; margin-top: 2px; }
+  #scene { flex: 1; width: 100%; position: relative; cursor: pointer; }
+  #scene canvas { display: block; }
+  #hint { position: absolute; bottom: 6px; left: 0; right: 0; text-align: center; font-size: 12.5px; color: #8d7150; pointer-events: none; letter-spacing: 1px; }
+  .controls { padding: 10px 16px 26px; display: flex; flex-direction: column; align-items: center; gap: 12px; z-index: 2; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button {
+    font-family: inherit; cursor: pointer; border-radius: 999px;
+    border: 1px solid #7a5a35; background: linear-gradient(180deg, #4a3120, #33200f);
+    color: #f3e2c7; padding: 11px 22px; font-size: 16px; letter-spacing: 1px;
+    transition: all .15s ease; box-shadow: 0 3px 10px rgba(0,0,0,.45);
+  }
+  button:hover { border-color: #c99b5f; color: #ffe9bd; transform: translateY(-1px); }
+  button.active { background: linear-gradient(180deg, #a9743a, #7d5225); color: #fff3da; border-color: #e0aa62; }
+  button.small { padding: 8px 18px; font-size: 14px; background: transparent; box-shadow: none; }
+  button:disabled { opacity: .45; cursor: default; transform: none; }
+  @media (max-height: 700px) { #countdown { font-size: 48px; } h1 { font-size: 16px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header>
+  <h1>Hourglass Pomodoro</h1>
+  <div id="countdown">25:00</div>
+  <div id="status">Pick a time to flip the hourglass</div>
+</header>
+
+<div id="scene"><div id="hint">click the hourglass to pause / resume &nbsp;·&nbsp; drag to look around</div></div>
+
+<div class="controls">
+  <div class="row" id="durations">
+    <button data-min="1">1 min</button>
+    <button data-min="5">5 min</button>
+    <button data-min="30">30 min</button>
+    <button data-min="60">1 hr</button>
+  </div>
+  <div class="row">
+    <button class="small" id="pauseBtn">Pause</button>
+    <button class="small" id="flipBtn">Flip / Reset</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ---------- Scene ---------- */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+camera.position.set(0, 0.4, 9.2);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+container.appendChild(renderer.domElement);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+scene.add(new THREE.AmbientLight(0xffe0b0, 0.5));
+const key = new THREE.DirectionalLight(0xffd9a0, 2.2); key.position.set(4, 6, 6); scene.add(key);
+const rim = new THREE.DirectionalLight(0xff9c4a, 1.1); rim.position.set(-5, 3, -4); scene.add(rim);
+const warm = new THREE.PointLight(0xffb35c, 18, 20); warm.position.set(0, -2.5, 3.5); scene.add(warm);
+
+/* ---------- Hourglass build ---------- */
+const hourglass = new THREE.Group();
+scene.add(hourglass);
+
+// Wood materials
+const wood = new THREE.MeshStandardMaterial({ color: 0x6e4525, roughness: 0.62, metalness: 0.05 });
+const woodDark = new THREE.MeshStandardMaterial({ color: 0x4a2c14, roughness: 0.7 });
+
+// Top and bottom caps
+function cap(y) {
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.95, 0.28, 48), wood);
+  disc.position.y = y; g.add(disc);
+  const trim = new THREE.Mesh(new THREE.TorusGeometry(1.88, 0.055, 12, 64), woodDark);
+  trim.rotation.x = Math.PI / 2; trim.position.y = y; g.add(trim);
+  return g;
+}
+hourglass.add(cap(2.35)); hourglass.add(cap(-2.35));
+
+// Three pillars
+for (let i = 0; i < 3; i++) {
+  const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+  const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.45, 16), wood);
+  p.position.set(Math.cos(a) * 1.62, 0, Math.sin(a) * 1.62);
+  hourglass.add(p);
+  const knobT = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12), woodDark);
+  knobT.position.set(Math.cos(a) * 1.62, 2.2, Math.sin(a) * 1.62); hourglass.add(knobT);
+  const knobB = knobT.clone(); knobB.position.y = -2.2; hourglass.add(knobB);
+}
+
+// Glass: lathe profile, one bulb up, one down, narrow neck
+const pts = [];
+const profile = [
+  [0.16, -2.18], [0.95, -2.12], [1.38, -1.85], [1.52, -1.4], [1.42, -0.9],
+  [1.05, -0.45], [0.42, -0.14], [0.20, 0.0], [0.42, 0.14], [1.05, 0.45],
+  [1.42, 0.9], [1.52, 1.4], [1.38, 1.85], [0.95, 2.12], [0.16, 2.18]
+];
+profile.forEach(p => pts.push(new THREE.Vector2(p[0], p[1])));
+const glassGeo = new THREE.LatheGeometry(pts, 64);
+const glassMat = new THREE.MeshPhysicalMaterial({
+  color: 0xffffff, metalness: 0, roughness: 0.06,
+  transmission: 0.96, thickness: 0.25, ior: 1.5,
+  transparent: true, opacity: 1, side: THREE.DoubleSide,
+  clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.4
+});
+hourglass.add(new THREE.Mesh(glassGeo, glassMat));
+
+// Sand material
+const sandMat = new THREE.MeshStandardMaterial({ color: 0xe3a94f, roughness: 0.95 });
+const sandMat2 = new THREE.MeshStandardMaterial({ color: 0xd1943a, roughness: 0.95 });
+
+// Interior radius of glass at height y (approx, for sand shaping)
+function glassR(y) {
+  const a = Math.abs(y);
+  if (a < 0.15) return 0.18;
+  if (a < 0.5) return 0.2 + (a - 0.15) * 2.2;
+  if (a < 1.45) return 0.97 + (a - 0.5) * 0.55;
+  if (a < 1.9) return 1.49 - (a - 1.45) * 0.28;
+  return 1.36 - (a - 1.9) * 4.2;
+}
+
+// Upper sand: lathe from neck up to a flat surface at level L (in upper bulb coords, y from 0..2.1)
+function makeUpperSand() {
+  const p = [];
+  for (let y = 0.02; y <= 2.05; y += 0.12) p.push(new THREE.Vector2(Math.max(glassR(y) - 0.07, 0.02), y));
+  const geo = new THREE.LatheGeometry(p, 48);
+  geo.translate(0, 0, 0);
+  const m = new THREE.Mesh(geo, sandMat);
+  m.visible = false;
+  return m;
+}
+const upperSand = makeUpperSand();
+hourglass.add(upperSand);
+
+// Lower pile: cone + base fill
+const pile = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 48), sandMat2);
+hourglass.add(pile);
+const baseFill = (() => {
+  const p = [];
+  for (let y = -2.08; y <= -0.4; y += 0.12) p.push(new THREE.Vector2(Math.max(glassR(y) - 0.07, 0.02), y));
+  const m = new THREE.Mesh(new THREE.LatheGeometry(p, 48), sandMat2);
+  m.visible = false; hourglass.add(m); return m;
+})();
+
+// Falling stream: particles through the neck
+const N = 700;
+const pos = new Float32Array(N * 3);
+const speeds = new Float32Array(N);
+for (let i = 0; i < N; i++) { resetParticle(i, true); }
+function resetParticle(i, rand) {
+  pos[i * 3] = (Math.random() - 0.5) * 0.07;
+  pos[i * 3 + 1] = rand ? Math.random() * 0.9 - 0.1 : 0.75 + Math.random() * 0.2;
+  pos[i * 3 + 2] = (Math.random() - 0.5) * 0.07;
+  speeds[i] = 1.6 + Math.random() * 1.4;
+}
+const streamGeo = new THREE.BufferGeometry();
+streamGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+const stream = new THREE.Points(streamGeo, new THREE.PointsMaterial({
+  color: 0xf0b95e, size: 0.045, transparent: true, opacity: 0.95, sizeAttenuation: true
+}));
+stream.visible = false;
+hourglass.add(stream);
+
+// Soft shadow disc
+const shadow = new THREE.Mesh(new THREE.CircleGeometry(2.6, 40),
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = -2.85; scene.add(shadow);
+
+function setSand(progress) {
+  // progress: 0 = all sand on top, 1 = all sand on bottom
+  // Upper sand: clip by scaling the lathe down toward the neck
+  const topFrac = 1 - progress;
+  upperSand.visible = topFrac > 0.003;
+  if (upperSand.visible) {
+    const level = 0.15 + topFrac * 1.75; // surface height in upper bulb
+    upperSand.scale.y = level / 2.05;
+    // pinch radius near empty so it looks like a funnel dip
+    upperSand.scale.x = upperSand.scale.z = 0.55 + 0.45 * Math.min(topFrac * 2.2, 1);
+  }
+  // Lower: base fill grows, pile cone sits on top of it
+  const botFrac = progress;
+  baseFill.visible = botFrac > 0.25;
+  if (baseFill.visible) baseFill.scale.y = Math.min((botFrac - 0.22) * 1.6, 1);
+  const pileH = 0.15 + botFrac * 1.15;
+  pile.scale.set(0.35 + botFrac * 1.0, pileH, 0.35 + botFrac * 1.0);
+  pile.position.y = -2.12 + pileH / 2 + Math.max(0, botFrac - 0.3) * 0.55;
+  pile.visible = botFrac > 0.003;
+}
+setSand(0);
+
+/* ---------- Timer state ---------- */
+const countdownEl = document.getElementById('countdown');
+const statusEl = document.getElementById('status');
+const pauseBtn = document.getElementById('pauseBtn');
+let duration = 25 * 60, remaining = duration, running = false, finished = false;
+let lastTick = null, flipAnim = null;
+
+function fmt(s) {
+  s = Math.max(0, Math.ceil(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const mm = h > 0 ? String(m).padStart(2, '0') : m;
+  return (h > 0 ? h + ':' : '') + mm + ':' + String(sec).padStart(2, '0');
+}
+function render() {
+  countdownEl.textContent = fmt(remaining);
+  document.title = (running ? fmt(remaining) + ' · ' : '') + 'Hourglass Pomodoro';
+}
+render();
+
+function setStatus(t) { statusEl.textContent = t; }
+
+function startFlip(onDone) {
+  flipAnim = { t: 0, from: hourglass.rotation.z, to: hourglass.rotation.z + Math.PI, onDone };
+}
+
+function selectDuration(min, btn) {
+  document.querySelectorAll('#durations button').forEach(b => b.classList.toggle('active', b === btn));
+  duration = min * 60; remaining = duration; finished = false;
+  running = false; pauseBtn.textContent = 'Pause';
+  setSand(0);
+  startFlip(() => { running = true; lastTick = performance.now(); setStatus('Focusing'); });
+  setStatus('Flipping…');
+  render();
+}
+document.querySelectorAll('#durations button').forEach(b => {
+  b.addEventListener('click', () => selectDuration(parseInt(b.dataset.min), b));
+});
+
+function togglePause() {
+  if (finished) return;
+  if (!running && remaining === duration && duration === 25 * 60 && !document.querySelector('#durations .active')) {
+    setStatus('Pick a time first'); return;
+  }
+  running = !running;
+  lastTick = performance.now();
+  pauseBtn.textContent = running ? 'Pause' : 'Resume';
+  setStatus(running ? 'Focusing' : 'Paused');
+}
+pauseBtn.addEventListener('click', togglePause);
+document.getElementById('flipBtn').addEventListener('click', () => {
+  const active = document.querySelector('#durations .active');
+  if (active) selectDuration(parseInt(active.dataset.min), active);
+  else { remaining = duration; finished = false; setSand(0); startFlip(); render(); setStatus('Pick a time to flip the hourglass'); }
+});
+
+// Click hourglass = pause/resume. Drag = orbit (don't pause after a drag).
+let dragDist = 0;
+renderer.domElement.addEventListener('click', () => { if (dragDist < 6) togglePause(); });
+
+/* ---------- Chime (Web Audio bell) ---------- */
+function chime() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const notes = [880, 1108.7, 1318.5];
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      const t = ctx.currentTime + i * 0.35;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.22, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 1.7);
+    });
+  } catch (e) { /* audio unavailable */ }
+}
+
+function onFinish() {
+  running = false; finished = true; remaining = 0;
+  stream.visible = false; setSand(1); render();
+  setStatus('Done. Flip to go again');
+  pauseBtn.textContent = 'Pause';
+  chime();
+}
+
+/* ---------- Drag to orbit ---------- */
+let dragging = false, px = 0, py = 0, rotY = 0, rotX = 0;
+container.addEventListener('pointerdown', e => { dragging = true; dragDist = 0; px = e.clientX; py = e.clientY; });
+addEventListener('pointermove', e => {
+  if (!dragging) return;
+  dragDist += Math.abs(e.clientX - px) + Math.abs(e.clientY - py);
+  rotY += (e.clientX - px) * 0.008;
+  rotX = THREE.MathUtils.clamp(rotX + (e.clientY - py) * 0.004, -0.35, 0.35);
+  px = e.clientX; py = e.clientY;
+});
+addEventListener('pointerup', () => dragging = false);
+
+/* ---------- Loop ---------- */
+function resize() {
+  const w = container.clientWidth, h = container.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = performance.now();
+
+  if (flipAnim) {
+    flipAnim.t += dt / 0.9;
+    const t = Math.min(flipAnim.t, 1);
+    const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; // easeInOutCubic
+    hourglass.rotation.z = flipAnim.from + (flipAnim.to - flipAnim.from) * e;
+    if (t >= 1) { const cb = flipAnim.onDone; flipAnim = null; hourglass.rotation.z %= (Math.PI * 2); if (cb) cb(); }
+  }
+
+  if (running && !flipAnim) {
+    if (lastTick == null) lastTick = now;
+    remaining -= (now - lastTick) / 1000;
+    lastTick = now;
+    if (remaining <= 0) { onFinish(); }
+    else { setSand(1 - remaining / duration); render(); }
+  } else lastTick = now;
+
+  stream.visible = running && !flipAnim && remaining > 0;
+  if (stream.visible) {
+    const arr = streamGeo.attributes.position.array;
+    const pileTop = pile.position.y + pile.scale.y / 2;
+    for (let i = 0; i < N; i++) {
+      arr[i * 3 + 1] -= speeds[i] * dt;
+      if (arr[i * 3 + 1] < pileTop - 0.1) resetParticle(i, false);
+    }
+    streamGeo.attributes.position.needsUpdate = true;
+  }
+
+  if (!dragging) rotY *= 0.98;
+  hourglass.rotation.y = rotY;
+  hourglass.rotation.x = rotX + Math.sin(now * 0.0004) * 0.02;
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
