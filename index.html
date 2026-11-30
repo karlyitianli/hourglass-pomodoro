@@ -9,36 +9,36 @@
   html, body { height: 100%; }
   body {
     font-family: Georgia, 'Times New Roman', serif;
-    background: radial-gradient(1200px 800px at 50% 30%, #3a2417 0%, #241610 45%, #140c07 100%);
-    color: #f3e2c7;
+    background: #000;
+    color: #e8ddc4;
     display: flex; flex-direction: column; align-items: center;
     min-height: 100vh; overflow: hidden;
     user-select: none; -webkit-user-select: none;
   }
   header { text-align: center; padding: 22px 16px 0; z-index: 2; }
-  h1 { font-size: 20px; font-weight: normal; letter-spacing: 4px; text-transform: uppercase; color: #d9b98a; }
+  h1 { font-size: 20px; font-weight: normal; letter-spacing: 4px; text-transform: uppercase; color: #cbb27f; }
   /* Countdown ABOVE the glass */
   #countdown {
     font-family: 'Courier New', monospace;
     font-size: clamp(52px, 10vw, 84px);
-    font-weight: bold; line-height: 1.05; color: #ffe9bd;
-    text-shadow: 0 2px 24px rgba(255, 190, 90, .35);
+    font-weight: bold; line-height: 1.05; color: #f2e7cd;
+    text-shadow: 0 2px 24px rgba(220, 190, 120, .25);
     margin-top: 6px; font-variant-numeric: tabular-nums;
   }
-  #status { font-size: 15px; letter-spacing: 2px; text-transform: uppercase; color: #bfa071; min-height: 20px; margin-top: 2px; }
+  #status { font-size: 15px; letter-spacing: 2px; text-transform: uppercase; color: #9d8c68; min-height: 20px; margin-top: 2px; }
   #scene { flex: 1; width: 100%; position: relative; cursor: pointer; }
   #scene canvas { display: block; }
-  #hint { position: absolute; bottom: 6px; left: 0; right: 0; text-align: center; font-size: 12.5px; color: #8d7150; pointer-events: none; letter-spacing: 1px; }
+  #hint { position: absolute; bottom: 6px; left: 0; right: 0; text-align: center; font-size: 12.5px; color: #6f6249; pointer-events: none; letter-spacing: 1px; }
   .controls { padding: 10px 16px 26px; display: flex; flex-direction: column; align-items: center; gap: 12px; z-index: 2; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   button {
     font-family: inherit; cursor: pointer; border-radius: 999px;
-    border: 1px solid #7a5a35; background: linear-gradient(180deg, #4a3120, #33200f);
-    color: #f3e2c7; padding: 11px 22px; font-size: 16px; letter-spacing: 1px;
+    border: 1px solid #6d5c33; background: linear-gradient(180deg, #1c1a14, #0d0c09);
+    color: #e8ddc4; padding: 11px 22px; font-size: 16px; letter-spacing: 1px;
     transition: all .15s ease; box-shadow: 0 3px 10px rgba(0,0,0,.45);
   }
-  button:hover { border-color: #c99b5f; color: #ffe9bd; transform: translateY(-1px); }
-  button.active { background: linear-gradient(180deg, #a9743a, #7d5225); color: #fff3da; border-color: #e0aa62; }
+  button:hover { border-color: #d8bc7a; color: #f7ecd2; transform: translateY(-1px); }
+  button.active { background: linear-gradient(180deg, #8a6d2f, #5e4a1e); color: #fff6dd; border-color: #e6c87e; }
   button.small { padding: 8px 18px; font-size: 14px; background: transparent; box-shadow: none; }
   button:disabled { opacity: .45; cursor: default; transform: none; }
   @media (max-height: 700px) { #countdown { font-size: 48px; } h1 { font-size: 16px; } }
@@ -91,25 +91,25 @@ container.appendChild(renderer.domElement);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-scene.add(new THREE.AmbientLight(0xffe0b0, 0.5));
+scene.add(new THREE.AmbientLight(0xfff4e0, 0.35));
 const key = new THREE.DirectionalLight(0xffd9a0, 2.2); key.position.set(4, 6, 6); scene.add(key);
 const rim = new THREE.DirectionalLight(0xff9c4a, 1.1); rim.position.set(-5, 3, -4); scene.add(rim);
-const warm = new THREE.PointLight(0xffb35c, 18, 20); warm.position.set(0, -2.5, 3.5); scene.add(warm);
+const warm = new THREE.PointLight(0xffe2b0, 10, 20); warm.position.set(0, -2.5, 3.5); scene.add(warm);
 
 /* ---------- Hourglass build ---------- */
 const hourglass = new THREE.Group();
 scene.add(hourglass);
 
-// Wood materials
-const wood = new THREE.MeshStandardMaterial({ color: 0x6e4525, roughness: 0.62, metalness: 0.05 });
-const woodDark = new THREE.MeshStandardMaterial({ color: 0x4a2c14, roughness: 0.7 });
+// Brass materials: polished gold metal, slight iridescence on the trim like the reference
+const wood = new THREE.MeshPhysicalMaterial({ color: 0xc9a24d, roughness: 0.18, metalness: 1.0, clearcoat: 0.6, envMapIntensity: 1.3 });
+const woodDark = new THREE.MeshPhysicalMaterial({ color: 0xa8823a, roughness: 0.12, metalness: 1.0, clearcoat: 0.8, envMapIntensity: 1.5, iridescence: 0.55, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 480] });
 
 // Top and bottom caps
 function cap(y) {
   const g = new THREE.Group();
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.95, 0.28, 48), wood);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.86, 0.2, 64), wood);
   disc.position.y = y; g.add(disc);
-  const trim = new THREE.Mesh(new THREE.TorusGeometry(1.88, 0.055, 12, 64), woodDark);
+  const trim = new THREE.Mesh(new THREE.TorusGeometry(1.84, 0.07, 16, 96), woodDark);
   trim.rotation.x = Math.PI / 2; trim.position.y = y; g.add(trim);
   return g;
 }
@@ -118,28 +118,28 @@ hourglass.add(cap(2.35)); hourglass.add(cap(-2.35));
 // Three pillars
 for (let i = 0; i < 3; i++) {
   const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
-  const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.45, 16), wood);
-  p.position.set(Math.cos(a) * 1.62, 0, Math.sin(a) * 1.62);
+  const p = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 4.45, 12), woodDark);
+  p.position.set(Math.cos(a) * 1.66, 0, Math.sin(a) * 1.66);
   hourglass.add(p);
-  const knobT = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12), woodDark);
-  knobT.position.set(Math.cos(a) * 1.62, 2.2, Math.sin(a) * 1.62); hourglass.add(knobT);
-  const knobB = knobT.clone(); knobB.position.y = -2.2; hourglass.add(knobB);
 }
 
 // Glass: lathe profile, one bulb up, one down, narrow neck
-const pts = [];
 const profile = [
   [0.16, -2.18], [0.95, -2.12], [1.38, -1.85], [1.52, -1.4], [1.42, -0.9],
   [1.05, -0.45], [0.42, -0.14], [0.20, 0.0], [0.42, 0.14], [1.05, 0.45],
   [1.42, 0.9], [1.52, 1.4], [1.38, 1.85], [0.95, 2.12], [0.16, 2.18]
 ];
-profile.forEach(p => pts.push(new THREE.Vector2(p[0], p[1])));
-const glassGeo = new THREE.LatheGeometry(pts, 64);
+// Smooth the silhouette: sample a CatmullRom curve through the profile points
+const curve = new THREE.CatmullRomCurve3(profile.map(p => new THREE.Vector3(p[0], p[1], 0)), false, 'centripetal');
+const pts = curve.getPoints(140).map(v => new THREE.Vector2(Math.max(v.x, 0.02), v.y));
+const glassGeo = new THREE.LatheGeometry(pts, 128);
+glassGeo.computeVertexNormals();
 const glassMat = new THREE.MeshPhysicalMaterial({
-  color: 0xffffff, metalness: 0, roughness: 0.06,
-  transmission: 0.96, thickness: 0.25, ior: 1.5,
-  transparent: true, opacity: 1, side: THREE.DoubleSide,
-  clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.4
+  color: 0xffffff, metalness: 0, roughness: 0.02,
+  transmission: 0.98, thickness: 0.12, ior: 1.45,
+  transparent: true, opacity: 0.55, side: THREE.DoubleSide,
+  clearcoat: 0, envMapIntensity: 0.0, specularIntensity: 0.25,
+  iridescence: 0.85, iridescenceIOR: 1.3, iridescenceThicknessRange: [140, 520]
 });
 hourglass.add(new THREE.Mesh(glassGeo, glassMat));
 
