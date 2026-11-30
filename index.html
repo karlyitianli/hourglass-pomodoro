@@ -126,7 +126,7 @@ for (let i = 0; i < 3; i++) {
 // Glass: lathe profile, one bulb up, one down, narrow neck
 const profile = [
   [0.16, -2.18], [0.95, -2.12], [1.38, -1.85], [1.52, -1.4], [1.42, -0.9],
-  [1.05, -0.45], [0.42, -0.14], [0.20, 0.0], [0.42, 0.14], [1.05, 0.45],
+  [0.88, -0.5], [0.19, -0.17], [0.09, 0.0], [0.19, 0.17], [0.88, 0.5],
   [1.42, 0.9], [1.52, 1.4], [1.38, 1.85], [0.95, 2.12], [0.16, 2.18]
 ];
 // Smooth the silhouette: sample a CatmullRom curve through the profile points
@@ -247,9 +247,9 @@ hourglass.add(crater);
 const baseFill = new THREE.Mesh(fillGeometry(-2.06, -1.6), sandMat2);
 hourglass.add(baseFill);
 function pileGeometry(r, hgt) {
-  const p = [new THREE.Vector2(0.001, hgt)];
-  [0.3, 0.6, 0.9, 1].forEach(f => p.push(new THREE.Vector2(Math.max(r * f, 0.002), hgt - r * f * 0.675)));
-  p.push(new THREE.Vector2(r * 0.99, -0.05));
+  const p = [new THREE.Vector2(0.001, -0.05), new THREE.Vector2(r * 0.99, -0.05)];
+  [1, 0.9, 0.6, 0.3].forEach(f => p.push(new THREE.Vector2(Math.max(r * f, 0.002), hgt - r * f * 0.675)));
+  p.push(new THREE.Vector2(0.001, hgt));
   const geo = new THREE.LatheGeometry(p, 56);
   fixSurfaceUVs(geo, p, 56);
   return geo;
