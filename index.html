@@ -94,7 +94,7 @@ scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.add(new THREE.AmbientLight(0xfff4e0, 0.35));
 const key = new THREE.DirectionalLight(0xffd9a0, 2.2); key.position.set(4, 6, 6); scene.add(key);
 const rim = new THREE.DirectionalLight(0xff9c4a, 1.1); rim.position.set(-5, 3, -4); scene.add(rim);
-const warm = new THREE.PointLight(0xffe2b0, 10, 20); warm.position.set(0, -2.5, 3.5); scene.add(warm);
+const warm = new THREE.PointLight(0xffe2b0, 4, 22); warm.position.set(0, -1.2, 5.5); scene.add(warm);
 
 /* ---------- Hourglass build ---------- */
 const hourglass = new THREE.Group();
@@ -143,24 +143,48 @@ const glassMat = new THREE.MeshPhysicalMaterial({
 });
 hourglass.add(new THREE.Mesh(glassGeo, glassMat));
 
-// Sand materials: procedural grain texture so individual granules read on the surface
-function makeSandTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
+// Sand materials: procedural PBR set. 512 canvas, 1-3px grains, plus a normal map
+// derived from the grain height field (Three.js ignores bumpMap when normalMap exists).
+function makeSandTextures() {
+  const S = 512;
+  const c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d');
-  g.fillStyle = '#c9902f'; g.fillRect(0, 0, 256, 256);
-  const shades = ['#a8742a', '#e8b45a', '#8f5f1f', '#f4cd7d', '#b98534', '#9c6b24'];
-  for (let i = 0; i < 11000; i++) {
+  const hc = document.createElement('canvas'); hc.width = hc.height = S;
+  const hg = hc.getContext('2d');
+  g.fillStyle = '#c08a30'; g.fillRect(0, 0, S, S);
+  hg.fillStyle = '#000'; hg.fillRect(0, 0, S, S);
+  const shades = ['#a8742a', '#e0aa4e', '#8f5f1f', '#eec27a', '#b98534', '#9c6b24'];
+  for (let i = 0; i < 26000; i++) {
+    const x = Math.random() * S, y = Math.random() * S, r = 0.5 + Math.random() * 1.3;
     g.fillStyle = shades[(Math.random() * shades.length) | 0];
-    const s = 0.8 + Math.random() * 1.9;
-    g.beginPath(); g.arc(Math.random() * 256, Math.random() * 256, s, 0, 7); g.fill();
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    const v = 120 + (Math.random() * 135) | 0;
+    hg.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
+    hg.beginPath(); hg.arc(x, y, r, 0, 7); hg.fill();
   }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3);
-  t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  // Sobel height -> normal
+  const src = hg.getContext('2d').getImageData(0, 0, S, S).data;
+  const nc = document.createElement('canvas'); nc.width = nc.height = S;
+  const ng = nc.getContext('2d'); const out = ng.createImageData(S, S);
+  const H = (x, y) => src[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = (H(x + 1, y) - H(x - 1, y)) * 1.6, dy = (H(x, y + 1) - H(x, y - 1)) * 1.6;
+    const inv = 1 / Math.hypot(dx, dy, 1), k = (y * S + x) * 4;
+    out.data[k] = (-dx * inv * 0.5 + 0.5) * 255; out.data[k + 1] = (dy * inv * 0.5 + 0.5) * 255;
+    out.data[k + 2] = inv * 255; out.data[k + 3] = 255;
+  }
+  ng.putImageData(out, 0, 0);
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = 8; map.colorSpace = THREE.SRGBColorSpace;
+  const normalMap = new THREE.CanvasTexture(nc);
+  normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping; normalMap.anisotropy = 8;
+  return { map, normalMap };
 }
-const sandTex = makeSandTexture();
-const sandMat = new THREE.MeshStandardMaterial({ map: sandTex, bumpMap: sandTex, bumpScale: 0.6, roughness: 1 });
+const sandTex = makeSandTextures();
+const sandMat = new THREE.MeshStandardMaterial({
+  map: sandTex.map, normalMap: sandTex.normalMap,
+  normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.97, metalness: 0
+});
 const sandMat2 = sandMat;
 
 // Interior radius of glass at height y, sampled from the actual smoothed glass curve
@@ -187,6 +211,20 @@ function glassRApprox(y) {
 
 // Fill lathe: glass interior profile between y0 and y1, capped flat at the top.
 // Rebuilt as the level changes so the sand always hugs the glass exactly.
+// Rewrite lathe UVs so texture density is uniform in world units:
+// v = arc length along the profile / tile, u = whole tiles around each ring.
+function fixSurfaceUVs(geo, profilePts, segments, tile = 0.45) {
+  const cum = [0];
+  for (let j = 1; j < profilePts.length; j++)
+    cum.push(cum[j - 1] + Math.hypot(profilePts[j].x - profilePts[j - 1].x, profilePts[j].y - profilePts[j - 1].y));
+  const uv = geo.attributes.uv, ring = profilePts.length;
+  for (let idx = 0; idx < uv.count; idx++) {
+    const i = Math.floor(idx / ring), j = idx % ring;
+    const tiles = Math.max(1, Math.round((2 * Math.PI * Math.max(profilePts[j].x, 0.02)) / tile));
+    uv.setXY(idx, (i / segments) * tiles, cum[j] / tile);
+  }
+  uv.needsUpdate = true;
+}
 function fillGeometry(y0, y1) {
   const p = [new THREE.Vector2(0.001, y0)];
   const steps = Math.max(3, Math.ceil(Math.abs(y1 - y0) / 0.045));
@@ -195,36 +233,51 @@ function fillGeometry(y0, y1) {
     p.push(new THREE.Vector2(Math.max(glassR(y) - 0.025, 0.03), y));
   }
   p.push(new THREE.Vector2(0.001, y1));
-  return new THREE.LatheGeometry(p, 56);
+  const geo = new THREE.LatheGeometry(p, 56);
+  fixSurfaceUVs(geo, p, 56);
+  return geo;
 }
 const upperSand = new THREE.Mesh(fillGeometry(0.02, 1.6), sandMat);
 hourglass.add(upperSand);
 // Funnel crater on the upper sand surface
 const crater = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.16, 32, 1, true),
-  new THREE.MeshStandardMaterial({ map: sandTex, roughness: 1, color: 0xb08a4a, side: THREE.DoubleSide }));
+  new THREE.MeshStandardMaterial({ map: sandTex.map, roughness: 1, color: 0xb08a4a, side: THREE.DoubleSide }));
 hourglass.add(crater);
 // Lower fill + the pile cone that sits on its surface
 const baseFill = new THREE.Mesh(fillGeometry(-2.06, -1.6), sandMat2);
 hourglass.add(baseFill);
-const pile = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 56), sandMat2);
+function pileGeometry(r, hgt) {
+  const p = [new THREE.Vector2(0.001, hgt)];
+  [0.3, 0.6, 0.9, 1].forEach(f => p.push(new THREE.Vector2(Math.max(r * f, 0.002), hgt - r * f * 0.675)));
+  p.push(new THREE.Vector2(r * 0.99, -0.05));
+  const geo = new THREE.LatheGeometry(p, 56);
+  fixSurfaceUVs(geo, p, 56);
+  return geo;
+}
+const pile = new THREE.Mesh(pileGeometry(0.4, 0.27), sandMat2);
 hourglass.add(pile);
 let pileTopY = -1.85;
 
 // Falling stream: distinct 3D grains (instanced spheres), each with its own speed and shade
-const GRAINS = 190;
-const grains = new THREE.InstancedMesh(new THREE.SphereGeometry(0.021, 8, 6),
+const GRAINS = 200;
+const grains = new THREE.InstancedMesh(new THREE.SphereGeometry(0.009, 8, 6),
   new THREE.MeshStandardMaterial({ roughness: 0.9 }), GRAINS);
 const grainData = [];
 const grainColor = new THREE.Color();
 for (let i = 0; i < GRAINS; i++) {
-  grainData.push({ x: (Math.random() - 0.5) * 0.045, z: (Math.random() - 0.5) * 0.045,
-    y: Math.random() * 1.9 - 1.85, s: 2.3 + Math.random() * 1.5, r: 0.75 + Math.random() * 0.4 });
+  grainData.push({ x: (Math.random() - 0.5) * 0.032, z: (Math.random() - 0.5) * 0.032,
+    y: Math.random() * 1.9 - 1.85, s: 2.6 + Math.random() * 1.4, r: 0.7 + Math.random() * 0.6 });
   grainColor.setHSL(0.1 + Math.random() * 0.03, 0.62, 0.38 + Math.random() * 0.22);
   grains.setColorAt(i, grainColor);
 }
 grains.instanceColor.needsUpdate = true;
 grains.visible = false;
 hourglass.add(grains);
+// Translucent core so the stream reads continuous between grains
+const core = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.013, 1, 10, 1, true),
+  new THREE.MeshStandardMaterial({ color: 0xd9a44a, roughness: 1, transparent: true, opacity: 0.5 }));
+core.visible = false;
+hourglass.add(core);
 const dummy = new THREE.Object3D();
 
 
@@ -256,12 +309,16 @@ function setSand(progress) {
     baseFill.geometry.dispose();
     baseFill.geometry = fillGeometry(-2.06, fillTop);
   }
-  const pileH = 0.62 - botFrac * 0.34;
-  const pileR = Math.min(0.32 + botFrac * 0.6, Math.max(glassR(fillTop + 0.06) - 0.04, 0.2));
-  pile.scale.set(pileR, pileH, pileR);
-  pile.position.y = fillTop + pileH / 2 - 0.04;
+  const pileR = Math.min(0.22 + Math.cbrt(botFrac) * 0.85, Math.max(glassR(fillTop + 0.05) - 0.03, 0.2));
+  const pileH = pileR * 0.675 * (1 - botFrac * 0.22);
+  if (Math.abs(pileR - (setSand._pr ?? -1)) > 0.006) {
+    setSand._pr = pileR;
+    pile.geometry.dispose();
+    pile.geometry = pileGeometry(pileR, pileH);
+  }
+  pile.position.y = fillTop - 0.02;
   pile.visible = botFrac > 0.004;
-  pileTopY = fillTop + pileH - 0.04;
+  pileTopY = fillTop - 0.02 + pileH;
 }
 setSand(0);
 
@@ -343,7 +400,7 @@ function chime() {
 
 function onFinish() {
   running = false; finished = true; remaining = 0;
-  grains.visible = false; setSand(1); render();
+  grains.visible = false; core.visible = false; setSand(1); render();
   setStatus('Done. Flip to go again');
   pauseBtn.textContent = 'Pause';
   chime();
@@ -395,13 +452,18 @@ function animate() {
   } else lastTick = now;
 
   grains.visible = running && !flipAnim && remaining > 0;
+  core.visible = grains.visible;
+  if (core.visible) {
+    const top = 0.07, H = Math.max(top - pileTopY, 0.05);
+    core.scale.y = H; core.position.y = top - H / 2;
+  }
   if (grains.visible) {
     for (let i = 0; i < GRAINS; i++) {
       const gd = grainData[i];
-      gd.y -= gd.s * dt;
-      if (gd.y < pileTopY) { gd.y = 0.1 + Math.random() * 0.12; gd.x = (Math.random() - 0.5) * 0.045; gd.z = (Math.random() - 0.5) * 0.045; }
+      gd.y -= gd.s * dt * (1 + Math.max(0, 0.1 - gd.y) * 0.3);
+      if (gd.y < pileTopY) { gd.y = 0.1 + Math.random() * 0.12; gd.x = (Math.random() - 0.5) * 0.032; gd.z = (Math.random() - 0.5) * 0.032; }
       dummy.position.set(gd.x, gd.y, gd.z);
-      dummy.scale.setScalar(gd.r);
+      dummy.scale.set(gd.r, gd.r * 2.4, gd.r);
       dummy.updateMatrix();
       grains.setMatrixAt(i, dummy.matrix);
     }
