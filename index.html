@@ -163,7 +163,7 @@ function makeSandTextures() {
     hg.beginPath(); hg.arc(x, y, r, 0, 7); hg.fill();
   }
   // Sobel height -> normal
-  const src = hg.getContext('2d').getImageData(0, 0, S, S).data;
+  const src = hg.getImageData(0, 0, S, S).data;
   const nc = document.createElement('canvas'); nc.width = nc.height = S;
   const ng = nc.getContext('2d'); const out = ng.createImageData(S, S);
   const H = (x, y) => src[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255;
